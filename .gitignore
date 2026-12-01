@@ -1,0 +1,25 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*credential*
+*credentials*
+*secret*
+
+# n8n & local runtime artifacts
+.n8n/
+*.log
+tmp/
+temp/
+test-output/
+coverage/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo

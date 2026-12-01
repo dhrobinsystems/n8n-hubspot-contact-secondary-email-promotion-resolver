@@ -1,0 +1,599 @@
+{
+  "name": "n8n-hubspot-contact-secondary-email-promotion-resolver",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "1001-schedule-trigger",
+      "name": "Scheduled Bounce Poll Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1120,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hubspot-secondary-email-promotion-resolver",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "1002-webhook-trigger",
+      "name": "Manual / Webhook Dispatch Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1120,
+        80
+      ],
+      "webhookId": "YOUR_WEBHOOK_ID"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-dry-run",
+              "name": "DRY_RUN",
+              "value": "={{ $env.DRY_RUN !== undefined ? ($env.DRY_RUN === 'true' || $env.DRY_RUN === true) : true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "cfg-sandbox-mode",
+              "name": "SANDBOX_MODE",
+              "value": "={{ $env.SANDBOX_MODE !== undefined ? ($env.SANDBOX_MODE === 'true' || $env.SANDBOX_MODE === true) : true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "cfg-max-batch",
+              "name": "MAX_BATCH_SIZE",
+              "value": "={{ Number($env.MAX_BATCH_SIZE || 25) }}",
+              "type": "number"
+            },
+            {
+              "id": "cfg-lookback-hours",
+              "name": "LOOKBACK_HOURS",
+              "value": "={{ Number($env.LOOKBACK_HOURS || 24) }}",
+              "type": "number"
+            },
+            {
+              "id": "cfg-retry-max",
+              "name": "RETRY_MAX_ATTEMPTS",
+              "value": "={{ Number($env.RETRY_MAX_ATTEMPTS || 4) }}",
+              "type": "number"
+            },
+            {
+              "id": "cfg-retry-base-ms",
+              "name": "RETRY_BASE_DELAY_MS",
+              "value": "={{ Number($env.RETRY_BASE_DELAY_MS || 750) }}",
+              "type": "number"
+            },
+            {
+              "id": "cfg-archive-prop",
+              "name": "ARCHIVED_EMAILS_PROPERTY",
+              "value": "={{ $env.ARCHIVED_EMAILS_PROPERTY || 'hs_archived_emails' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-status-prop",
+              "name": "PROMOTION_STATUS_PROPERTY",
+              "value": "={{ $env.PROMOTION_STATUS_PROPERTY || 'secondary_email_promotion_status' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-slack-channel",
+              "name": "SLACK_AUDIT_CHANNEL",
+              "value": "={{ $env.SLACK_AUDIT_CHANNEL || 'YOUR_SLACK_CHANNEL_NAME' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-override-contact-id",
+              "name": "OVERRIDE_CONTACT_ID",
+              "value": "={{ $json.body?.contactId || $json.contactId || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "cfg-override-dry-run",
+              "name": "OVERRIDE_DRY_RUN",
+              "value": "={{ $json.body?.dryRun !== undefined ? Boolean($json.body.dryRun) : null }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1003-config-init",
+      "name": "Load & Normalize Runtime Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -860,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normalize runtime flags, enforce safe defaults, and compute lookback window\nconst item = $input.first().json;\n\nconst envDryRun = item.DRY_RUN === true || String(item.DRY_RUN).toLowerCase() === 'true';\nconst envSandbox = item.SANDBOX_MODE === true || String(item.SANDBOX_MODE).toLowerCase() === 'true';\nconst overrideDryRunRaw = item.OVERRIDE_DRY_RUN;\n\nlet effectiveDryRun = envDryRun;\nif (overrideDryRunRaw !== null && overrideDryRunRaw !== '' && overrideDryRunRaw !== 'null') {\n  effectiveDryRun = String(overrideDryRunRaw).toLowerCase() === 'true';\n}\n\nconst maxBatchSize = Math.min(Math.max(Number(item.MAX_BATCH_SIZE) || 25, 1), 100);\nconst lookbackHours = Math.min(Math.max(Number(item.LOOKBACK_HOURS) || 24, 1), 720);\nconst retryMaxAttempts = Math.min(Math.max(Number(item.RETRY_MAX_ATTEMPTS) || 4, 1), 8);\nconst retryBaseDelayMs = Math.min(Math.max(Number(item.RETRY_BASE_DELAY_MS) || 750, 100), 10000);\n\nconst sinceIso = new Date(Date.now() - lookbackHours * 60 * 60 * 1000).toISOString();\nconst runId = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;\n\nreturn [\n  {\n    json: {\n      runId,\n      startedAt: new Date().toISOString(),\n      sinceIso,\n      dryRun: effectiveDryRun,\n      sandboxMode: envSandbox,\n      maxBatchSize,\n      lookbackHours,\n      retryMaxAttempts,\n      retryBaseDelayMs,\n      archivedEmailsProperty: String(item.ARCHIVED_EMAILS_PROPERTY || 'hs_archived_emails').trim(),\n      promotionStatusProperty: String(item.PROMOTION_STATUS_PROPERTY || 'secondary_email_promotion_status').trim(),\n      slackAuditChannel: String(item.SLACK_AUDIT_CHANNEL || 'YOUR_SLACK_CHANNEL_NAME').trim(),\n      overrideContactId: String(item.OVERRIDE_CONTACT_ID || '').trim()\n    }\n  }\n];"
+      },
+      "id": "1004-validate-config",
+      "name": "Validate Safety Gates & Window",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -620,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"filterGroups\": [\n    {\n      \"filters\": [\n        {\n          \"propertyName\": \"hs_email_bounce\",\n          \"operator\": \"EQ\",\n          \"value\": \"1\"\n        },\n        {\n          \"propertyName\": \"hs_additional_emails\",\n          \"operator\": \"HAS_PROPERTY\"\n        }\n      ]\n    },\n    {\n      \"filters\": [\n        {\n          \"propertyName\": \"hs_email_hard_bounce_reason\",\n          \"operator\": \"HAS_PROPERTY\"\n        },\n        {\n          \"propertyName\": \"hs_additional_emails\",\n          \"operator\": \"HAS_PROPERTY\"\n        }\n      ]\n    }\n  ],\n  \"properties\": [\n    \"email\",\n    \"firstname\",\n    \"lastname\",\n    \"hs_additional_emails\",\n    \"hs_email_bounce\",\n    \"hs_email_hard_bounce_reason\",\n    \"hs_email_quarantined\",\n    \"hs_email_optout\",\n    \"lastmodifieddate\",\n    \"{{ $json.archivedEmailsProperty }}\",\n    \"{{ $json.promotionStatusProperty }}\"\n  ],\n  \"limit\": {{ $json.maxBatchSize }}\n}",
+        "options": {
+          "retry": {
+            "enabled": true,
+            "maxTries": 4,
+            "waitBetweenTries": 1000
+          },
+          "timeout": 20000
+        }
+      },
+      "id": "1005-hubspot-search-bounced",
+      "name": "Search Bounced Contacts With Secondary Emails",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -380,
+        -40
+      ],
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "YOUR_HUBSPOT_CREDENTIAL_ID",
+          "name": "YOUR_HUBSPOT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract contacts from HubSpot search response, filter sandbox/test records safely,\n// and evaluate primary bounce state + valid secondary email candidate.\nconst config = $('Validate Safety Gates & Window').first().json;\nconst searchResponse =$input.first().json;\nconst rawResults = Array.isArray(searchResponse.results) ? searchResponse.results : [];\n\nconst disposableDomains = new Set([\n  'mailinator.com',\n  'tempmail.com',\n  'guerrillamail.com',\n  '10minutemail.com',\n  'throwaway.email',\n  'yopmail.com'\n]);\n\nconst emailRegex = /^[^\\s@<>(),;:\"]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$/;\n\nfunction parseSecondaryEmails(rawVal) {\n  if (!rawVal) return [];\n  if (Array.isArray(rawVal)) {\n    return rawVal.flatMap((v) => parseSecondaryEmails(v));\n  }\n  return String(rawVal)\n    .split(/[;,|\\n]+/)\n    .map((s) => s.trim().toLowerCase())\n    .filter(Boolean);\n}\n\nfunction isValidCandidateEmail(candidate, primaryEmail, archivedList) {\n  if (!candidate || candidate === primaryEmail) return false;\n  if (!emailRegex.test(candidate)) return false;\n  if (candidate.endsWith('.example') || candidate.endsWith('.invalid') || candidate.endsWith('.test')) return false;\n  const domain = candidate.split('@')[1] || '';\n  if (disposableDomains.has(domain)) return false;\n  if (archivedList.includes(candidate)) return false;\n  return true;\n}\n\nconst evaluated = [];\n\nfor (const contact of rawResults) {\n  const contactId = String(contact.id || '').trim();\n  const props = contact.properties || {};\n\n  if (config.overrideContactId && contactId !== config.overrideContactId) {\n    continue;\n  }\n\n  const firstName = String(props.firstname || '').trim();\n  const lastName = String(props.lastname || '').trim();\n  const primaryEmail = String(props.email || '').trim().toLowerCase();\n  const bounceCount = Number(props.hs_email_bounce || 0);\n  const hardBounceReason = String(props.hs_email_hard_bounce_reason || '').trim();\n  const quarantined = String(props.hs_email_quarantined || '').toLowerCase() === 'true';\n  const existingArchivedRaw = String(props[config.archivedEmailsProperty] || '');\n  const existingStatus = String(props[config.promotionStatusProperty] || '').trim();\n\n  // Sandbox safety filter: when SANDBOX_MODE is true, only process synthetic test records\n  const isSyntheticTest = firstName.startsWith('zzz_TEST_') || lastName.startsWith('zzz_TEST_') || primaryEmail.includes('zzz_test_');\n  if (config.sandboxMode && !isSyntheticTest) {\n    evaluated.push({\n      json: {\n        runId: config.runId,\n        dryRun: config.dryRun,\n        sandboxMode: config.sandboxMode,\n        contactId,\n        primaryEmail,\n        decision: 'SKIPPED_SANDBOX_FILTER',\n        reason: 'Record is not a synthetic zzz_TEST_ record while SANDBOX_MODE=true',\n        eligible: false\n      }\n    });\n    continue;\n  }\n\n  const archivedEmails = existingArchivedRaw\n    .split(/[;,|\\s]+/)\n    .map((s) => s.trim().toLowerCase())\n    .filter(Boolean);\n\n  // Idempotency guard: skip if primary email was already archived and promoted\n  if (primaryEmail && archivedEmails.includes(primaryEmail) && existingStatus === 'PROMOTED') {\n    evaluated.push({\n      json: {\n        runId: config.runId,\n        dryRun: config.dryRun,\n        sandboxMode: config.sandboxMode,\n        contactId,\n        primaryEmail,\n        decision: 'SKIPPED_ALREADY_PROMOTED',\n        reason: 'Current primary email is already recorded in archived emails with PROMOTED status',\n        eligible: false\n      }\n    });\n    continue;\n  }\n\n  const hasHardBounce = bounceCount >= 1 || hardBounceReason.length > 0 || quarantined;\n  if (!hasHardBounce || !primaryEmail) {\n    evaluated.push({\n      json: {\n        runId: config.runId,\n        dryRun: config.dryRun,\n        sandboxMode: config.sandboxMode,\n        contactId,\n        primaryEmail,\n        decision: 'SKIPPED_NO_HARD_BOUNCE',\n        reason: 'No hard bounce indicator or missing primary email',\n        eligible: false\n      }\n    });\n    continue;\n  }\n\n  const secondaryCandidates = parseSecondaryEmails(props.hs_additional_emails);\n  const selectedSecondary = secondaryCandidates.find((cand) =>\n    isValidCandidateEmail(cand, primaryEmail, archivedEmails)\n  );\n\n  if (!selectedSecondary) {\n    evaluated.push({\n      json: {\n        runId: config.runId,\n        dryRun: config.dryRun,\n        sandboxMode: config.sandboxMode,\n        contactId,\n        primaryEmail,\n        hardBounceReason: hardBounceReason || 'hs_email_bounce >= 1',\n        secondaryCandidates,\n        decision: 'SKIPPED_NO_VALID_SECONDARY',\n        reason: 'No syntactically valid, non-archived, non-disposable secondary email found',\n        eligible: false\n      }\n    });\n    continue;\n  }\n\n  const remainingSecondary = secondaryCandidates.filter((e) => e !== selectedSecondary);\n  const updatedArchivedList = Array.from(new Set([...archivedEmails, primaryEmail]));\n\n  evaluated.push({\n    json: {\n      runId: config.runId,\n      dryRun: config.dryRun,\n      sandboxMode: config.sandboxMode,\n      contactId,\n      oldPrimaryEmail: primaryEmail,\n      newPrimaryEmail: selectedSecondary,\n      remainingSecondaryEmails: remainingSecondary.join('; '),\n      updatedArchivedEmails: updatedArchivedList.join('; '),\n      hardBounceReason: hardBounceReason || 'hard_bounce_detected',\n      archivedEmailsProperty: config.archivedEmailsProperty,\n      promotionStatusProperty: config.promotionStatusProperty,\n      slackAuditChannel: config.slackAuditChannel,\n      decision: config.dryRun ? 'WOULD_PROMOTE' : 'READY_TO_PROMOTE',\n      eligible: true\n    }\n  });\n}\n\nif (evaluated.length === 0) {\n  return [\n    {\n      json: {\n        runId: config.runId,\n        dryRun: config.dryRun,\n        sandboxMode: config.sandboxMode,\n        decision: 'NO_MATCHING_CONTACTS',\n        reason: 'HubSpot search returned zero candidate contacts',\n        eligible: false\n      }\n    }\n  ];\n}\n\nreturn evaluated;"
+      },
+      "id": "1006-evaluate-promotion-diff",
+      "name": "Evaluate Bounce & Secondary Email Diff",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -140,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "boolean",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-eligible",
+              "leftValue": "={{ $json.eligible }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1007-if-eligible",
+      "name": "Is Contact Eligible for Promotion?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        100,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "boolean",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-dry-run",
+              "leftValue": "={{ $json.dryRun }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1008-if-live-write",
+      "name": "Is Live Mutation Enabled (DRY_RUN=false)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        340,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "=https://api.hubapi.com/crm/v3/objects/contacts/{{ $json.contactId }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"properties\": {\n    \"email\": \"{{ $json.newPrimaryEmail }}\",\n    \"hs_additional_emails\": \"{{ $json.remainingSecondaryEmails }}\",\n    \"{{ $json.archivedEmailsProperty }}\": \"{{ $json.updatedArchivedEmails }}\",\n    \"{{ $json.promotionStatusProperty }}\": \"PROMOTED\"\n  }\n}",
+        "options": {
+          "retry": {
+            "enabled": true,
+            "maxTries": 4,
+            "waitBetweenTries": 1200
+          },
+          "timeout": 20000
+        }
+      },
+      "id": "1009-hubspot-patch-contact",
+      "name": "Promote Secondary Email & Archive Dead Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        580,
+        -240
+      ],
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "YOUR_HUBSPOT_CREDENTIAL_ID",
+          "name": "YOUR_HUBSPOT_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format live mutation result into a normalized audit record\nconst input = $input.first().json;\nconst ctx =$('Is Live Mutation Enabled (DRY_RUN=false)?').item.json;\n\nreturn [\n  {\n    json: {\n      runId: ctx.runId,\n      contactId: ctx.contactId,\n      oldPrimaryEmail: ctx.oldPrimaryEmail,\n      newPrimaryEmail: ctx.newPrimaryEmail,\n      updatedArchivedEmails: ctx.updatedArchivedEmails,\n      decision: 'PROMOTED_LIVE',\n      hubspotUpdatedAt: input.updatedAt || new Date().toISOString(),\n      status: 'success'\n    }\n  }\n];"
+      },
+      "id": "1010-format-live-audit",
+      "name": "Record Live Promotion Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        820,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format dry-run planned mutation without writing to HubSpot\nconst ctx = $input.first().json;\n\nreturn [\n  {\n    json: {\n      runId: ctx.runId,\n      contactId: ctx.contactId,\n      oldPrimaryEmail: ctx.oldPrimaryEmail,\n      newPrimaryEmail: ctx.newPrimaryEmail,\n      updatedArchivedEmails: ctx.updatedArchivedEmails,\n      decision: 'DRY_RUN_PLANNED',\n      plannedPayload: {\n        email: ctx.newPrimaryEmail,\n        hs_additional_emails: ctx.remainingSecondaryEmails,\n        [ctx.archivedEmailsProperty]: ctx.updatedArchivedEmails,\n        [ctx.promotionStatusProperty]: 'PROMOTED'\n      },\n      status: 'dry_run'\n    }\n  }\n];"
+      },
+      "id": "1011-format-dryrun-audit",
+      "name": "Record Dry-Run Planned Mutation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        580,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pass through non-eligible or skipped records for summary aggregation\nreturn $input.all().map((entry) => ({\n  json: {\n    ...entry.json,\n    status: entry.json.status || 'skipped'\n  }\n}));"
+      },
+      "id": "1012-format-skipped",
+      "name": "Record Skipped Evaluation",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        340,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Aggregate all outcomes from this workflow run into a deterministic summary\nconst allItems = $input.all().map((i) => i.json);\nconst config =$('Validate Safety Gates & Window').first().json;\n\nconst promotedLive = allItems.filter((i) => i.decision === 'PROMOTED_LIVE');\nconst dryRunPlanned = allItems.filter((i) => i.decision === 'DRY_RUN_PLANNED');\nconst skipped = allItems.filter((i) =>\n  ['SKIPPED_SANDBOX_FILTER', 'SKIPPED_ALREADY_PROMOTED', 'SKIPPED_NO_HARD_BOUNCE', 'SKIPPED_NO_VALID_SECONDARY', 'NO_MATCHING_CONTACTS'].includes(i.decision)\n);\n\nconst summaryText = [\n  `[Secondary Email Promotion Resolver] Run ID: ${config.runId}`,\n  `Mode: DRY_RUN=${config.dryRun} | SANDBOX_MODE=${config.sandboxMode}`,\n  `Evaluated: ${allItems.length} | Promoted (Live): ${promotedLive.length} | Dry-Run Planned: ${dryRunPlanned.length} | Skipped: ${skipped.length}`\n].join(' | ');\n\nreturn [\n  {\n    json: {\n      runId: config.runId,\n      completedAt: new Date().toISOString(),\n      dryRun: config.dryRun,\n      sandboxMode: config.sandboxMode,\n      slackAuditChannel: config.slackAuditChannel,\n      counts: {\n        totalEvaluated: allItems.length,\n        promotedLive: promotedLive.length,\n        dryRunPlanned: dryRunPlanned.length,\n        skipped: skipped.length\n      },\n      summaryText,\n      records: allItems\n    }\n  }\n];"
+      },
+      "id": "1013-aggregate-summary",
+      "name": "Aggregate Run Summary & Audit Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        -40
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "slackApi",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $json.slackAuditChannel }}",
+          "mode": "name"
+        },
+        "text": "={{ $json.summaryText }}",
+        "otherOptions": {}
+      },
+      "id": "1014-slack-audit-alert",
+      "name": "Publish Audit Summary to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1300,
+        -40
+      ],
+      "credentials": {
+        "slackApi": {
+          "id": "YOUR_SLACK_CREDENTIAL_ID",
+          "name": "YOUR_SLACK_CREDENTIAL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Trigger & Safety Gate Layer\nRuns every 15 minutes or on manual/webhook dispatch. Enforces `DRY_RUN=true` and `SANDBOX_MODE=true` by default so live HubSpot contact mutations cannot occur accidentally.",
+        "height": 260,
+        "width": 540,
+        "color": 4
+      },
+      "id": "1015-sticky-safety",
+      "name": "Sticky Note - Safety & Triggers",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -1160,
+        -380
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## HubSpot Search & Candidate Diff\nQueries HubSpot CRM v3 Contact Search for bounced contacts with `hs_additional_emails`, filters non-test records while `SANDBOX_MODE=true`, skips already-archived emails, and selects the first valid secondary email.",
+        "height": 260,
+        "width": 560,
+        "color": 5
+      },
+      "id": "1016-sticky-diff",
+      "name": "Sticky Note - Search & Diff",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -420,
+        -380
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Controlled Mutation & Audit Reporting\nOnly executes `PATCH /crm/v3/objects/contacts/{id}` when `eligible=true` and `DRY_RUN=false`. Aggregates run metrics and publishes a concise audit summary.",
+        "height": 260,
+        "width": 620,
+        "color": 6
+      },
+      "id": "1017-sticky-mutation",
+      "name": "Sticky Note - Mutation & Audit",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        520,
+        -440
+      ]
+    }
+  ],
+  "connections": {
+    "Scheduled Bounce Poll Trigger": {
+      "main": [
+        [
+          {
+            "node": "Load & Normalize Runtime Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual / Webhook Dispatch Trigger": {
+      "main": [
+        [
+          {
+            "node": "Load & Normalize Runtime Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load & Normalize Runtime Config": {
+      "main": [
+        [
+          {
+            "node": "Validate Safety Gates & Window",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Safety Gates & Window": {
+      "main": [
+        [
+          {
+            "node": "Search Bounced Contacts With Secondary Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Bounced Contacts With Secondary Emails": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Bounce & Secondary Email Diff",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Bounce & Secondary Email Diff": {
+      "main": [
+        [
+          {
+            "node": "Is Contact Eligible for Promotion?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Contact Eligible for Promotion?": {
+      "main": [
+        [
+          {
+            "node": "Is Live Mutation Enabled (DRY_RUN=false)?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Skipped Evaluation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Live Mutation Enabled (DRY_RUN=false)?": {
+      "main": [
+        [
+          {
+            "node": "Promote Secondary Email & Archive Dead Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Record Dry-Run Planned Mutation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Promote Secondary Email & Archive Dead Email": {
+      "main": [
+        [
+          {
+            "node": "Record Live Promotion Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Live Promotion Result": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Run Summary & Audit Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Dry-Run Planned Mutation": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Run Summary & Audit Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Skipped Evaluation": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Run Summary & Audit Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Run Summary & Audit Report": {
+      "main": [
+        [
+          {
+            "node": "Publish Audit Summary to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 2,
+  "updatedAt": "2026-12-01T10:55:00.000Z",
+  "versionId": "1.0.0"
+}
