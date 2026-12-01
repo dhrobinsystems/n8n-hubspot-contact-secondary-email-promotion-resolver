@@ -86,6 +86,8 @@ Bounced primary email addresses silently break sales cadences, marketing nurture
 
 ## Architecture & Node Breakdown
 
+![Workflow Overview](./assets/workflow-overview.png)
+
 The workflow is organized into six operational stages across 14 active nodes and 3 documentation sticky notes in `workflow.json`.
 
 | Stage | Workflow Nodes | Responsibility |
