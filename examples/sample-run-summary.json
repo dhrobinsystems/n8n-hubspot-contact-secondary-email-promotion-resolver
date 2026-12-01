@@ -1,0 +1,53 @@
+{
+  "runId": "run_1764586500000_a1b2c3",
+  "completedAt": "2026-12-01T10:55:00.000Z",
+  "dryRun": true,
+  "sandboxMode": true,
+  "slackAuditChannel": "YOUR_SLACK_CHANNEL_NAME",
+  "counts": {
+    "totalEvaluated": 3,
+    "promotedLive": 0,
+    "dryRunPlanned": 1,
+    "skipped": 2
+  },
+  "summaryText": "[Secondary Email Promotion Resolver] Run ID: run_1764586500000_a1b2c3 | Mode: DRY_RUN=true | SANDBOX_MODE=true | Evaluated: 3 | Promoted (Live): 0 | Dry-Run Planned: 1 | Skipped: 2",
+  "records": [
+    {
+      "runId": "run_1764586500000_a1b2c3",
+      "contactId": "9000000001",
+      "oldPrimaryEmail": "zzz_test_bounced@mail.example.invalid",
+      "newPrimaryEmail": "zzz_test_valid@acme.example",
+      "updatedArchivedEmails": "zzz_test_bounced@mail.example.invalid",
+      "decision": "DRY_RUN_PLANNED",
+      "plannedPayload": {
+        "email": "zzz_test_valid@acme.example",
+        "hs_additional_emails": "zzz_test_secondary_backup@acme.example",
+        "hs_archived_emails": "zzz_test_bounced@mail.example.invalid",
+        "secondary_email_promotion_status": "PROMOTED"
+      },
+      "status": "dry_run"
+    },
+    {
+      "runId": "run_1764586500000_a1b2c3",
+      "dryRun": true,
+      "sandboxMode": true,
+      "contactId": "9000000002",
+      "primaryEmail": "person@example.org",
+      "decision": "SKIPPED_SANDBOX_FILTER",
+      "reason": "Record is not a synthetic zzz_TEST_ record while SANDBOX_MODE=true",
+      "eligible": false,
+      "status": "skipped"
+    },
+    {
+      "runId": "run_1764586500000_a1b2c3",
+      "dryRun": true,
+      "sandboxMode": true,
+      "contactId": "9000000003",
+      "primaryEmail": "zzz_test_already_done@mail.example.invalid",
+      "decision": "SKIPPED_ALREADY_PROMOTED",
+      "reason": "Current primary email is already recorded in archived emails with PROMOTED status",
+      "eligible": false,
+      "status": "skipped"
+    }
+  ]
+}
